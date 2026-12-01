@@ -15,14 +15,52 @@ jobs:
     steps:
       - name: Enable KVM
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          echo "=== CPU architecture ==="
+          uname -m
 
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          echo "=== CPU information ==="
+          lscpu
 
+          echo "=== Virtualization flags ==="
+          grep -Eoc '(vmx|svm)' /proc/cpuinfo || true
+
+          echo "=== Current user ==="
+          id
+
+          echo "=== KVM kernel modules ==="
+          lsmod | grep kvm || true
+
+          echo "=== Loading KVM modules ==="
+          sudo modprobe kvm || true
+
+          if grep -q vmx /proc/cpuinfo; then
+            sudo modprobe kvm_intel || true
+          elif grep -q svm /proc/cpuinfo; then
+            sudo modprobe kvm_amd || true
+          fi
+
+          echo "=== Checking /dev/kvm ==="
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::KVM device is not available"
+            exit 1
+          fi
+
+          echo "=== Configuring KVM permissions ==="
+          sudo chmod 666 /dev/kvm
+
+          ls -la /dev/kvm
+
+          echo "=== Checking KVM access ==="
           test -r /dev/kvm
           test -w /dev/kvm
+
+          echo "KVM is available"
+
+          echo "=== Available disk space ==="
+          df -h
+
+          echo "=== Available memory ==="
+          free -h
 
       - name: Install dependencies
         run: |
