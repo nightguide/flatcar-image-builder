@@ -10,25 +10,14 @@ jobs:
     timeout-minutes: 180
 
     env:
-      KUBERNETES_VERSION: v1.36.7
+      FLATCAR_VERSION: "4757.2.4"
+      KUBERNETES_VERSION: "v1.36.7"
 
     steps:
       - name: Enable KVM
         run: |
-          echo "=== CPU architecture ==="
-          uname -m
-
           echo "=== CPU information ==="
           lscpu
-
-          echo "=== Virtualization flags ==="
-          grep -Eoc '(vmx|svm)' /proc/cpuinfo || true
-
-          echo "=== Current user ==="
-          id
-
-          echo "=== KVM kernel modules ==="
-          lsmod | grep kvm || true
 
           echo "=== Loading KVM modules ==="
           sudo modprobe kvm || true
@@ -39,27 +28,19 @@ jobs:
             sudo modprobe kvm_amd || true
           fi
 
-          echo "=== Checking /dev/kvm ==="
           if [ ! -e /dev/kvm ]; then
             echo "::error::KVM device is not available"
             exit 1
           fi
 
-          echo "=== Configuring KVM permissions ==="
           sudo chmod 666 /dev/kvm
 
           ls -la /dev/kvm
 
-          echo "=== Checking KVM access ==="
           test -r /dev/kvm
           test -w /dev/kvm
 
-          echo "KVM is available"
-
-          echo "=== Available disk space ==="
           df -h
-
-          echo "=== Available memory ==="
           free -h
 
       - name: Install dependencies
@@ -87,26 +68,63 @@ jobs:
         run: |
           make deps-qemu
 
-          PACKER_FLAGS="--var 'kubernetes_semver=${KUBERNETES_VERSION}' \
-            --var 'kubernetes_series=v1.36' \
-            --var 'kubernetes_deb_version=1.36.7-1.1' \
-            --var 'kubernetes_rpm_version=1.36.7' \
-            --var 'format=qcow2'" \
+          KUBE_VERSION="${KUBERNETES_VERSION#v}"
+          KUBE_SERIES="${KUBERNETES_VERSION%.*}"
+
+          echo "Flatcar version: ${FLATCAR_VERSION}"
+          echo "Kubernetes version: ${KUBERNETES_VERSION}"
+          echo "Kubernetes series: ${KUBE_SERIES}"
+
+          PACKER_FLAGS="\
+            --var 'kubernetes_semver=${KUBERNETES_VERSION}' \
+            --var 'kubernetes_series=${KUBE_SERIES}' \
+            --var 'kubernetes_deb_version=${KUBE_VERSION}-1.1' \
+            --var 'kubernetes_rpm_version=${KUBE_VERSION}'" \
           make build-qemu-flatcar
 
-      - name: Inspect output
+      - name: Prepare QCOW2 artifact
         working-directory: image-builder/images/capi
         run: |
-          du -sh output
+          IMAGE_NAME="flatcar-${FLATCAR_VERSION}-kube-${KUBERNETES_VERSION}-amd64"
+
+          mkdir -p artifacts
+
+          echo "=== Build output ==="
           find output -type f
+
+          SOURCE_IMAGE=""
+
+          while IFS= read -r -d '' FILE; do
+            FORMAT=$(qemu-img info --output=json "$FILE" 2>/dev/null \
+              | jq -r '.format // empty' || true)
+
+            if [ "$FORMAT" = "qcow2" ]; then
+              SOURCE_IMAGE="$FILE"
+              break
+            fi
+          done < <(find output -type f -size +100M -print0)
+
+          if [ -z "$SOURCE_IMAGE" ]; then
+            echo "::error::QCOW2 image not found"
+            exit 1
+          fi
+
+          echo "Source image: ${SOURCE_IMAGE}"
+          echo "Target image: ${IMAGE_NAME}.qcow2"
+
+          mv "$SOURCE_IMAGE" "artifacts/${IMAGE_NAME}.qcow2"
+
+          qemu-img info "artifacts/${IMAGE_NAME}.qcow2"
+          qemu-img check "artifacts/${IMAGE_NAME}.qcow2"
+
+          ls -lh artifacts/
           df -h
 
       - name: Upload image artifact
         uses: actions/upload-artifact@v4
         with:
-          name: flatcar-kubernetes-v1.36.7-amd64
-          path: image-builder/images/capi/output/
+          name: flatcar-${{ env.FLATCAR_VERSION }}-kube-${{ env.KUBERNETES_VERSION }}-amd64
+          path: image-builder/images/capi/artifacts/*.qcow2
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-
