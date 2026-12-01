@@ -74,12 +74,14 @@ jobs:
           echo "Flatcar version: ${FLATCAR_VERSION}"
           echo "Kubernetes version: ${KUBERNETES_VERSION}"
           echo "Kubernetes series: ${KUBE_SERIES}"
+          echo "Ignition URL: http://169.254.169.254/latest/user-data"
 
           PACKER_FLAGS="\
             --var 'kubernetes_semver=${KUBERNETES_VERSION}' \
             --var 'kubernetes_series=${KUBE_SERIES}' \
             --var 'kubernetes_deb_version=${KUBE_VERSION}-1.1' \
-            --var 'kubernetes_rpm_version=${KUBE_VERSION}'" \
+            --var 'kubernetes_rpm_version=${KUBE_VERSION}' \
+            --var 'ansible_user_vars=ignition_config_url=http://169.254.169.254/latest/user-data'" \
           make build-qemu-flatcar
 
       - name: Prepare QCOW2 artifact
